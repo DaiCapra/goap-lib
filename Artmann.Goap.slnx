@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Artmann.Goap/Artmann.Goap.csproj" />
+  <Project Path="tests/Artmann.Goap.Tests/Artmann.Goap.Tests.csproj" />
+</Solution>

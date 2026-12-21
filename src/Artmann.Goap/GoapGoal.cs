@@ -1,0 +1,36 @@
+namespace Artmann.Goap;
+
+// Wants Fact to reach a target.
+public sealed record GoapGoal
+{
+    public required string Id { get; init; }
+    public required string Fact { get; init; }
+    public int Target { get; init; } = 1;
+
+    // When set, the target is read from this fact instead of Target.
+    public string? TargetFact { get; init; }
+
+    // When set, the goal only competes while this fact reads exactly ActiveValue.
+    public string? ActiveFact { get; init; }
+    public int ActiveValue { get; init; } = 1;
+
+    public int Weight { get; init; } = 1;
+
+    // UrgentWeight counts instead while less than this share of the target is filled. It never lowers the priority.
+    public float UrgentBelow { get; init; }
+    public int UrgentWeight { get; init; }
+
+    public bool IsActive(WorldState world) => ActiveFact is null || world.Int(ActiveFact) == ActiveValue;
+
+    public int TargetFor(WorldState world) => TargetFact is null ? Target : world.Int(TargetFact);
+
+    public GoapCondition Desired(WorldState world) => new(Fact, TargetFor(world));
+
+    public int Priority(WorldState world) => IsUrgent(world) ? Math.Max(Weight, UrgentWeight) : Weight;
+
+    private bool IsUrgent(WorldState world)
+    {
+        var target = TargetFor(world);
+        return target > 0 && world.Get(Fact) / target < UrgentBelow;
+    }
+}
