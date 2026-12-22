@@ -48,8 +48,9 @@ for (var frame = 1; frame <= 40 && world.Get("house") == 0; frame++)
         Console.WriteLine($"{frame,2}  (eats, {world.Get("food")} food left)");
     }
 
-    // A step runs the next action of the plan. It decides first when there is no plan, the plan no longer
-    // holds or a goal has become more important, which may take more than one step with a budget.
+    // A step runs the next action of the plan. The villager only searches for a plan when there is reason to:
+    // at first, when a plan is done and when a fact it uses isn't what its own actions would have made it, as
+    // when it has eaten. Deciding may take more than one step with a budget.
     var action = villager.Step(village, world);
     Console.WriteLine(action is null
         ? $"{frame,2}  thinking"

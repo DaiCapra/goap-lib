@@ -15,7 +15,16 @@ public interface IGoapAction<in TContext>
     // whether or not Preconditions says so.
     IReadOnlyList<GoapEffect> Effects { get; }
 
-    // False when it can't run right now, so no plan counts on it. Asked at most once per decision.
+    // False when it can't run right now, so no plan counts on it. Asked at most once per decision, with the
+    // world as it is when the decision is made.
     bool IsViable(TContext context, WorldState world);
+
+    // False when it can't run at its turn in a plan. The world is as it will be then, once the actions before it
+    // have run, and is only good during the call. Asked for every action of a plan that is found, which is then
+    // passed over for the next best the search still has. That one may cost more than the cheapest that would do,
+    // and no action is added to a plan to make this true: say what an action needs in Preconditions where it can
+    // be said.
+    bool IsViableAtTurn(TContext context, WorldState world) => true;
+
     void Execute(TContext context, WorldState world);
 }

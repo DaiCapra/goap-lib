@@ -10,10 +10,21 @@ public sealed class WorldState
 
     public int Get(string fact) => _facts.GetValueOrDefault(fact);
 
-    public void Set(string fact, int value) => _facts[fact] = value;
+    // Goes up whenever a fact gets another value, so a look at it tells whether anything changed.
+    public int Version { get; private set; }
+
+    public void Set(string fact, int value)
+    {
+        if (Get(fact) != value)
+        {
+            _facts[fact] = value;
+            Version++;
+        }
+    }
 
     internal void CopyFrom(WorldState other)
     {
+        Version++;
         _facts.Clear();
         foreach (var (fact, value) in other._facts)
         {

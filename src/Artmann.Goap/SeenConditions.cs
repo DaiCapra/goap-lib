@@ -6,7 +6,8 @@ internal sealed class SeenConditions
 {
     private readonly Dictionary<string, int> _factIds = new();
 
-    // Each set has a chain of visits in _visits, none of which is as good as another in both cost and depth.
+    // Each set has a chain of visits in _visits, the newest first. Each was cheaper or in fewer actions than
+    // every one met before it.
     private readonly Dictionary<UInt128, int> _firstVisit = new();
     private readonly List<(int Cost, int Depth, int Next)> _visits = [];
 
@@ -22,25 +23,12 @@ internal sealed class SeenConditions
     {
         var key = Key(conditions);
         var first = _firstVisit.GetValueOrDefault(key, -1);
-        var worse = -1;
         for (var i = first; i >= 0; i = _visits[i].Next)
         {
-            var visit = _visits[i];
-            if (visit.Cost <= cost && visit.Depth <= depth)
+            if (_visits[i].Cost <= cost && _visits[i].Depth <= depth)
             {
                 return false;
             }
-
-            if (worse < 0 && cost <= visit.Cost && depth <= visit.Depth)
-            {
-                worse = i;
-            }
-        }
-
-        if (worse >= 0)
-        {
-            _visits[worse] = (cost, depth, _visits[worse].Next);
-            return true;
         }
 
         _visits.Add((cost, depth, first));
