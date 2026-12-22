@@ -67,4 +67,18 @@ public class GoapGoalTests
 
         Assert.False(goal.IsActive(_world));
     }
+
+    [Fact]
+    public void Fact_Set_To_Zero_Is_Known()
+    {
+        _world.Set("fact", 0);
+
+        Assert.Equal(0, _world.Facts["fact"]);
+        Assert.Equal(0, _world.Version);
+
+        _world.Set("fact", 2);
+        _world.Set("fact", 2);
+
+        Assert.Equal(1, _world.Version);
+    }
 }

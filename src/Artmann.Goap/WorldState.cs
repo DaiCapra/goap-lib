@@ -13,13 +13,15 @@ public sealed class WorldState
     // Goes up whenever a fact gets another value, so a look at it tells whether anything changed.
     public int Version { get; private set; }
 
+    // A fact that was set is in Facts, also at 0.
     public void Set(string fact, int value)
     {
         if (Get(fact) != value)
         {
-            _facts[fact] = value;
             Version++;
         }
+
+        _facts[fact] = value;
     }
 
     internal void CopyFrom(WorldState other)
