@@ -10,9 +10,17 @@ public sealed class GoapPlanner<TContext>
     // One more than MaxActions, for the search that finds nothing left to do.
     private readonly Level[] _levels = Enumerable.Range(0, MaxActions + 1).Select(_ => new Level()).ToArray();
 
-    // The actions that raise a fact, in the order they were given.
-    private readonly Dictionary<string, List<IGoapAction<TContext>>> _actionsByFact = new();
+    // The actions that raise a fact, in the order they were given, and the facts that some action lowers.
+    private readonly Dictionary<string, List<Candidate>> _candidatesByFact = new();
+    private readonly HashSet<string> _loweredFacts = new();
+    private readonly List<Candidate> _candidates = [];
     private IReadOnlyList<IGoapAction<TContext>>? _indexed;
+
+    // The cost and depth at which the search met each set of conditions.
+    private readonly SeenConditions _seen = new();
+
+    private readonly List<IGoapAction<TContext>> _bestActions = [];
+    private int? _bestCost;
 
     // The cheapest plan for the most important active, unmet goal that has one. Earlier goals and actions win ties.
     // The list of actions is indexed once: pass a new list to change it.
@@ -20,6 +28,10 @@ public sealed class GoapPlanner<TContext>
         IReadOnlyList<IGoapAction<TContext>> actions)
     {
         Index(actions);
+        foreach (var candidate in _candidates)
+        {
+            candidate.IsViable = null;
+        }
 
         GoapPlan<TContext>? best = null;
         var bestPriority = 0;
@@ -33,11 +45,14 @@ public sealed class GoapPlanner<TContext>
                 continue;
             }
 
+            _seen.Clear();
+            _bestCost = null;
             _levels[0].Desired.Clear();
             _levels[0].Desired.Add(desired);
-            if (Search(context, world, 0) is { } cost && (best is null || priority > bestPriority || cost < best.Cost))
+            Search(context, world, 0, 0);
+            if (_bestCost is { } cost && (best is null || priority > bestPriority || cost < best.Cost))
             {
-                best = new GoapPlan<TContext>(goal, _levels[0].Plan.ToArray(), cost);
+                best = new GoapPlan<TContext>(goal, _bestActions.ToArray(), cost);
                 bestPriority = priority;
             }
         }
@@ -45,58 +60,103 @@ public sealed class GoapPlanner<TContext>
         return best;
     }
 
-    // The lowest cost to meet every desired condition at this depth, or null. Leaves the actions in the level's Plan.
-    private int? Search(TContext context, WorldState world, int depth)
+    // Tries every action that can come last before the conditions at this depth hold. Cost is what the actions
+    // chosen so far cost. Keeps the first of the cheapest plans in _bestActions.
+    private void Search(TContext context, WorldState world, int depth, int cost)
     {
-        var level = _levels[depth];
-        level.Plan.Clear();
-
-        if (FirstUnmet(level.Desired, world) is not { } fact)
+        if (cost >= _bestCost)
         {
-            return 0;
+            return;
         }
 
-        if (depth == MaxActions || !_actionsByFact.TryGetValue(fact, out var candidates))
+        var desired = _levels[depth].Desired;
+        if (AreMet(desired, world))
         {
-            return null;
+            KeepPlan(depth, cost);
+            return;
         }
 
-        int? bestCost = null;
-        foreach (var action in candidates)
+        if (depth == MaxActions || !CanAllBeMet(desired, world) || !_seen.Add(desired, cost, depth))
         {
-            if (!action.IsViable(context, world))
+            return;
+        }
+
+        foreach (var condition in desired)
+        {
+            if (!condition.IsMet(world))
             {
-                continue;
+                TryCandidates(context, world, condition.Fact, depth, cost);
             }
-
-            var before = _levels[depth + 1];
-            Regress(level.Desired, action, before.Desired);
-            var cost = Search(context, world, depth + 1) + action.Cost;
-            if (cost is null || cost >= bestCost)
-            {
-                continue;
-            }
-
-            bestCost = cost;
-            level.Plan.Clear();
-            level.Plan.AddRange(before.Plan);
-            level.Plan.Add(action);
         }
 
-        return bestCost;
+        // What is met now may be used up on the way, and then be made again last.
+        foreach (var condition in desired)
+        {
+            if (condition.IsMet(world) && _loweredFacts.Contains(condition.Fact))
+            {
+                TryCandidates(context, world, condition.Fact, depth, cost);
+            }
+        }
     }
 
-    private static string? FirstUnmet(List<GoapCondition> desired, WorldState world)
+    private void TryCandidates(TContext context, WorldState world, string fact, int depth, int cost)
+    {
+        if (!_candidatesByFact.TryGetValue(fact, out var candidates))
+        {
+            return;
+        }
+
+        var level = _levels[depth];
+        foreach (var candidate in candidates)
+        {
+            var action = candidate.Action;
+            if (!(candidate.IsViable ??= action.IsViable(context, world)))
+            {
+                continue;
+            }
+
+            level.Action = action;
+            Regress(level.Desired, action, _levels[depth + 1].Desired);
+            Search(context, world, depth + 1, cost + action.Cost);
+        }
+    }
+
+    // The search runs from the last action to the first.
+    private void KeepPlan(int depth, int cost)
+    {
+        _bestCost = cost;
+        _bestActions.Clear();
+        for (var i = depth - 1; i >= 0; i--)
+        {
+            _bestActions.Add(_levels[i].Action!);
+        }
+    }
+
+    private static bool AreMet(List<GoapCondition> desired, WorldState world)
     {
         foreach (var condition in desired)
         {
             if (!condition.IsMet(world))
             {
-                return condition.Fact;
+                return false;
             }
         }
 
-        return null;
+        return true;
+    }
+
+    // False when something is missing that no action makes.
+    private bool CanAllBeMet(List<GoapCondition> desired, WorldState world)
+    {
+        foreach (var condition in desired)
+        {
+            if (!condition.IsMet(world) && !_candidatesByFact.ContainsKey(condition.Fact))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // What must be true before the action: its effects lower what is desired, then its preconditions raise it.
@@ -156,25 +216,43 @@ public sealed class GoapPlanner<TContext>
             return;
         }
 
-        _indexed = actions;
-        _actionsByFact.Clear();
+        _indexed = null;
+        _candidates.Clear();
+        _candidatesByFact.Clear();
+        _loweredFacts.Clear();
         foreach (var action in actions)
         {
+            var candidate = new Candidate(action);
+            _candidates.Add(candidate);
             foreach (var fact in action.Effects.Where(effect => effect.Amount > 0f).Select(effect => effect.Fact).Distinct())
             {
-                if (!_actionsByFact.TryGetValue(fact, out var candidates))
+                if (!_candidatesByFact.TryGetValue(fact, out var candidates))
                 {
-                    _actionsByFact[fact] = candidates = [];
+                    _candidatesByFact[fact] = candidates = [];
                 }
 
-                candidates.Add(action);
+                candidates.Add(candidate);
             }
+
+            _loweredFacts.UnionWith(action.Effects.Where(effect => effect.Amount < 0f).Select(effect => effect.Fact));
         }
+
+        _indexed = actions;
+    }
+
+    private sealed class Candidate(IGoapAction<TContext> action)
+    {
+        public IGoapAction<TContext> Action => action;
+
+        // Asked at most once per decision. Null until then.
+        public bool? IsViable { get; set; }
     }
 
     private sealed class Level
     {
         public List<GoapCondition> Desired { get; } = [];
-        public List<IGoapAction<TContext>> Plan { get; } = [];
+
+        // The action being tried at this depth.
+        public IGoapAction<TContext>? Action { get; set; }
     }
 }

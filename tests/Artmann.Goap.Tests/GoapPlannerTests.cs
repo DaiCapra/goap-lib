@@ -108,6 +108,74 @@ public class GoapPlannerTests
     }
 
     [Fact]
+    public void Order_Of_Needs_Does_Not_Matter()
+    {
+        var roof = Make("roof", "wall");
+
+        Assert.Equal("wall roof house", Plan(Goal("house"), Make("house", "wall", "roof"), Make("wall"), roof));
+        Assert.Equal("wall roof house", Plan(Goal("house"), Make("house", "roof", "wall"), Make("wall"), roof));
+    }
+
+    [Fact]
+    public void One_Action_Serves_Several_Needs()
+    {
+        Assert.Equal("table arm shell stairs", Plan(Goal("stairs"),
+            Make("stairs", "shell", "pickaxe", "armed"),
+            Make("shell", "armed"),
+            new TestAction("arm", [("table", 1)], [("armed", 1)]),
+            new TestAction("table", [], [("table", 1), ("pickaxe", 1)])));
+    }
+
+    [Fact]
+    public void Limited_Stock_Is_Not_Spent_Twice()
+    {
+        _world.Set("brick", 1);
+
+        Assert.Equal("wall roof house", Plan(Goal("house"), Make("house", "wall", "roof"),
+            new TestAction("wall", [("brick", 1)], [("wall", 1), ("brick", -1)]), Make("roof", "wall")));
+    }
+
+    [Fact]
+    public void Used_Up_Need_Is_Made_Again()
+    {
+        // The house needs the tool back after the wall used it up, and only a wall makes a new one possible.
+        _world.Set("tool", 1);
+
+        Assert.Equal("wall tool house", Plan(Goal("house"), Make("house", "wall", "tool"),
+            new TestAction("wall", [("tool", 1)], [("wall", 1), ("tool", -1)]), Make("tool", "wall")));
+    }
+
+    [Fact]
+    public void Many_Ways_Stay_Fast()
+    {
+        // Three ways to meet each of twelve needs: about half a million plans, but only 4096 sets of needs.
+        var needs = Enumerable.Range(0, GoapPlanner<object?>.MaxActions - 1).Select(i => $"need{i}").ToArray();
+        var ways = needs.SelectMany(need => new[] { Make(need), Make(need), Make(need) });
+        var actions = ways.Append(Make("ready", needs)).ToArray();
+
+        var plan = Resolve([Goal("ready")], actions);
+
+        Assert.Equal(GoapPlanner<object?>.MaxActions, plan!.Actions.Count);
+    }
+
+    [Fact]
+    public void Random_Plans_Are_Cheapest()
+    {
+        for (var seed = 0; seed < 300; seed++)
+        {
+            var (world, actions) = RandomProblem(new Random(seed));
+            var expected = CheapestCost(world, actions);
+            var plan = _planner.Resolve(null, world, [Goal("goal")], actions);
+
+            Assert.True(expected == plan?.Cost, $"Seed {seed}: expected {expected}, got {plan?.Cost}");
+            if (plan is not null)
+            {
+                Assert.True(CanRun(world, plan.Actions), $"Seed {seed}: the plan can't run");
+            }
+        }
+    }
+
+    [Fact]
     public void Longest_Plan_Is_Found()
     {
         Assert.NotNull(Plan(Goal("step", target: GoapPlanner<object?>.MaxActions), Make("step")));
@@ -178,5 +246,100 @@ public class GoapPlannerTests
         }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    // Random problems
+
+    private static readonly string[] Names = ["a", "b", "c", "d", "goal"];
+
+    // Six actions that need up to two facts, some of which they use up.
+    private static (WorldState World, TestAction[] Actions) RandomProblem(Random random)
+    {
+        var world = new WorldState();
+        foreach (var name in Names[..4])
+        {
+            world.Set(name, random.Next(4) == 0 ? random.Next(1, 3) : 0);
+        }
+
+        var actions = new TestAction[6];
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var given = i == 0 ? "goal" : Names[random.Next(Names.Length)];
+            var needs = Names[..4].OrderBy(_ => random.Next()).Take(random.Next(3)).Select(name => (name, 1f)).ToArray();
+            var used = needs.Where(need => need.name != given && random.Next(3) == 0).Select(need => (need.name, -1f));
+            actions[i] = new TestAction($"action{i}", needs, [(given, 1), .. used], random.Next(1, 4));
+        }
+
+        return (world, actions);
+    }
+
+    // Tries every order of actions, forward, cheapest first.
+    private static int? CheapestCost(WorldState world, TestAction[] actions)
+    {
+        var queue = new PriorityQueue<(float[] Facts, int Count), (int Cost, int Count)>();
+        var fewest = new Dictionary<string, int>();
+        queue.Enqueue((Names.Select(world.Get).ToArray(), 0), (0, 0));
+        while (queue.TryDequeue(out var state, out var priority))
+        {
+            var current = ToWorld(state.Facts);
+            if (current.Get("goal") >= 1)
+            {
+                return priority.Cost;
+            }
+
+            var key = string.Join(" ", state.Facts);
+            if (state.Count == GoapPlanner<object?>.MaxActions || (fewest.TryGetValue(key, out var count) && count <= state.Count))
+            {
+                continue;
+            }
+
+            fewest[key] = state.Count;
+            foreach (var action in actions.Where(action => action.Preconditions.All(need => need.IsMet(current))))
+            {
+                // More of a fact than all actions can use changes nothing.
+                var next = Apply(current, action);
+                var facts = Names.Select(name => Math.Min(next.Get(name), GoapPlanner<object?>.MaxActions)).ToArray();
+                queue.Enqueue((facts, state.Count + 1), (priority.Cost + action.Cost, state.Count + 1));
+            }
+        }
+
+        return null;
+    }
+
+    private static bool CanRun(WorldState world, IReadOnlyList<IGoapAction<object?>> actions)
+    {
+        foreach (var action in actions)
+        {
+            if (!action.Preconditions.All(need => need.IsMet(world)))
+            {
+                return false;
+            }
+
+            world = Apply(world, action);
+        }
+
+        return world.Get("goal") >= 1;
+    }
+
+    private static WorldState Apply(WorldState world, IGoapAction<object?> action)
+    {
+        var next = ToWorld(Names.Select(world.Get).ToArray());
+        foreach (var effect in action.Effects)
+        {
+            next.Set(effect.Fact, next.Get(effect.Fact) + effect.Amount);
+        }
+
+        return next;
+    }
+
+    private static WorldState ToWorld(float[] facts)
+    {
+        var world = new WorldState();
+        for (var i = 0; i < facts.Length; i++)
+        {
+            world.Set(Names[i], facts[i]);
+        }
+
+        return world;
     }
 }
