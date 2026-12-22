@@ -8,6 +8,7 @@ public interface IGoapAction<in TContext>
     // Never negative: the planner refuses a list with an action that is.
     int Cost => 1;
 
+    // All must hold. Two on one fact both count.
     IReadOnlyList<GoapCondition> Preconditions { get; }
 
     // No fact goes below zero: an action that takes some of a fact is only planned where that much is there,

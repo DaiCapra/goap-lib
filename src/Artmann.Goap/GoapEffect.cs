@@ -1,3 +1,3 @@
 namespace Artmann.Goap;
 
-public readonly record struct GoapEffect(string Fact, float Amount);
+public readonly record struct GoapEffect(string Fact, int Amount);

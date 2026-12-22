@@ -48,6 +48,21 @@ internal sealed class SeenConditions
         return true;
     }
 
+    // True when the set was also met cheaper or in fewer actions, and no dearer or deeper.
+    public bool IsBeaten(List<GoapCondition> conditions, int cost, int depth)
+    {
+        for (var i = _firstVisit.GetValueOrDefault(Key(conditions), -1); i >= 0; i = _visits[i].Next)
+        {
+            var visit = _visits[i];
+            if (visit.Cost <= cost && visit.Depth <= depth && (visit.Cost < cost || visit.Depth < depth))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // A sum, so order doesn't matter. At 128 bits two sets never share a key in practice.
     private UInt128 Key(List<GoapCondition> conditions)
     {
@@ -59,8 +74,9 @@ internal sealed class SeenConditions
                 _factIds[condition.Fact] = id = _factIds.Count;
             }
 
-            var bits = ((ulong)id << 32) | BitConverter.SingleToUInt32Bits(condition.Minimum);
-            key += new UInt128(Mix(bits + 0x9E3779B97F4A7C15), Mix(bits ^ 0xD1B54A32D192ED03));
+            var bits = ((ulong)id << 32) | (uint)condition.Minimum;
+            var most = Mix((ulong)(uint)condition.Maximum + 0x2545F4914F6CDD1D);
+            key += new UInt128(Mix(bits + 0x9E3779B97F4A7C15 + most), Mix((bits ^ 0xD1B54A32D192ED03) + (most | 1) * 0xFF51AFD7ED558CCD));
         }
 
         return key;

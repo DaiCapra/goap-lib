@@ -20,9 +20,9 @@ public sealed record GoapGoal
     public float UrgentBelow { get; init; }
     public int UrgentWeight { get; init; }
 
-    public bool IsActive(WorldState world) => ActiveFact is null || world.Int(ActiveFact) == ActiveValue;
+    public bool IsActive(WorldState world) => ActiveFact is null || world.Get(ActiveFact) == ActiveValue;
 
-    public int TargetFor(WorldState world) => TargetFact is null ? Target : world.Int(TargetFact);
+    public int TargetFor(WorldState world) => TargetFact is null ? Target : world.Get(TargetFact);
 
     public GoapCondition Desired(WorldState world) => new(Fact, TargetFor(world));
 
@@ -31,6 +31,6 @@ public sealed record GoapGoal
     private bool IsUrgent(WorldState world)
     {
         var target = TargetFor(world);
-        return target > 0 && world.Get(Fact) / target < UrgentBelow;
+        return target > 0 && (float)world.Get(Fact) / target < UrgentBelow;
     }
 }
