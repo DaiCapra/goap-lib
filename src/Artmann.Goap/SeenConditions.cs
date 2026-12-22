@@ -5,20 +5,46 @@ namespace Artmann.Goap;
 internal sealed class SeenConditions
 {
     private readonly Dictionary<string, int> _factIds = new();
-    private readonly Dictionary<UInt128, (int Cost, int Depth)> _seen = new();
 
-    public void Clear() => _seen.Clear();
+    // Each set has a chain of visits in _visits, none of which is as good as another in both cost and depth.
+    private readonly Dictionary<UInt128, int> _firstVisit = new();
+    private readonly List<(int Cost, int Depth, int Next)> _visits = [];
+
+    public void Clear()
+    {
+        _factIds.Clear();
+        _firstVisit.Clear();
+        _visits.Clear();
+    }
 
     // False when the set was already met at no higher cost and depth.
     public bool Add(List<GoapCondition> conditions, int cost, int depth)
     {
         var key = Key(conditions);
-        if (_seen.TryGetValue(key, out var seen) && seen.Cost <= cost && seen.Depth <= depth)
+        var first = _firstVisit.GetValueOrDefault(key, -1);
+        var worse = -1;
+        for (var i = first; i >= 0; i = _visits[i].Next)
         {
-            return false;
+            var visit = _visits[i];
+            if (visit.Cost <= cost && visit.Depth <= depth)
+            {
+                return false;
+            }
+
+            if (worse < 0 && cost <= visit.Cost && depth <= visit.Depth)
+            {
+                worse = i;
+            }
         }
 
-        _seen[key] = (cost, depth);
+        if (worse >= 0)
+        {
+            _visits[worse] = (cost, depth, _visits[worse].Next);
+            return true;
+        }
+
+        _visits.Add((cost, depth, first));
+        _firstVisit[key] = _visits.Count - 1;
         return true;
     }
 

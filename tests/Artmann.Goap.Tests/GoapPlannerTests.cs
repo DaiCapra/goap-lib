@@ -146,6 +146,57 @@ public class GoapPlannerTests
     }
 
     [Fact]
+    public void Nothing_Is_Taken_Below_Zero()
+    {
+        // The key costs a coin that nothing says it needs.
+        TestAction[] actions =
+        [
+            new TestAction("trade", [("key", 1)], [("coin", 1)]),
+            new TestAction("key", [], [("key", 1), ("coin", -1)])
+        ];
+
+        Assert.Null(Plan(Goal("coin", target: 2), actions));
+
+        _world.Set("coin", 1);
+
+        Assert.Equal("key trade trade", Plan(Goal("coin", target: 2), actions));
+    }
+
+    [Fact]
+    public void Taking_More_Than_Needed_Counts()
+    {
+        // The key says it needs one coin and takes two.
+        TestAction[] actions =
+        [
+            new TestAction("trade", [("key", 1)], [("coin", 2)]),
+            new TestAction("key", [("coin", 1)], [("key", 1), ("coin", -2)])
+        ];
+        _world.Set("coin", 1);
+
+        Assert.Null(Plan(Goal("coin", target: 3), actions));
+
+        _world.Set("coin", 2);
+
+        Assert.Equal("key trade trade", Plan(Goal("coin", target: 3), actions));
+    }
+
+    [Fact]
+    public void Debt_Is_Paid_First()
+    {
+        _world.Set("coin", -3);
+
+        Assert.Equal("coin coin coin coin", Plan(Goal("coin"), Make("coin")));
+    }
+
+    [Fact]
+    public void Effects_On_One_Fact_Add_Up()
+    {
+        Assert.Null(Plan(Goal("coin"), new TestAction("swap", [], [("coin", 1), ("coin", -1)])));
+        Assert.Null(Plan(Goal("coin"), new TestAction("swap", [], [("coin", -1), ("coin", 1)])));
+        Assert.Equal("gain", Plan(Goal("coin"), new TestAction("gain", [], [("coin", -1), ("coin", 2)])));
+    }
+
+    [Fact]
     public void Many_Ways_Stay_Fast()
     {
         // Three ways to meet each of twelve needs: about half a million plans, but only 4096 sets of needs.
@@ -189,6 +240,29 @@ public class GoapPlannerTests
         Assert.Null(Plan(Goal("ready"), Make("other")));
     }
 
+    [Fact]
+    public void Edited_List_Replaces_Actions()
+    {
+        var actions = new List<IGoapAction<object?>> { Make("other") };
+        GoapGoal[] goals = [Goal("ready")];
+
+        Assert.Null(_planner.Resolve(null, _world, goals, actions));
+
+        actions.Add(Make("ready"));
+
+        Assert.NotNull(_planner.Resolve(null, _world, goals, actions));
+
+        actions[1] = Make("other");
+
+        Assert.Null(_planner.Resolve(null, _world, goals, actions));
+    }
+
+    [Fact]
+    public void Negative_Cost_Is_Refused()
+    {
+        Assert.Throws<ArgumentException>(() => Plan(Goal("ready"), new TestAction("ready", [], [("ready", 1)], cost: -1)));
+    }
+
     // Goals
 
     [Fact]
@@ -229,7 +303,7 @@ public class GoapPlannerTests
     // Garbage
 
     [Fact]
-    public void Search_Allocates_Nothing()
+    public void Search_Without_Plan_Allocates_Nothing()
     {
         GoapGoal[] goals = [Goal("ready")];
         IGoapAction<object?>[] actions = [Make("ready", "tool", "wood"), Make("tool", "ore"), Make("ore")];
@@ -248,11 +322,54 @@ public class GoapPlannerTests
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
+    [Fact]
+    public void Same_Plan_Allocates_Nothing()
+    {
+        // Two agents with their own actions share the planner, and the first has two goals with a plan.
+        GoapGoal[] goals = [Goal("house"), Goal("food")];
+        IGoapAction<object?>[] actions = [Make("house", "wall"), Make("wall"), Make("food")];
+        GoapGoal[] otherGoals = [Goal("bed")];
+        IGoapAction<object?>[] otherActions = [Make("bed", "wood"), Make("wood")];
+
+        for (var i = 0; i < 1000; i++)
+        {
+            Assert.NotNull(_planner.Resolve(null, _world, goals, actions));
+            Assert.NotNull(_planner.Resolve(null, _world, otherGoals, otherActions));
+        }
+
+        var plan = _planner.Resolve(null, _world, goals, actions);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            _planner.Resolve(null, _world, goals, actions);
+            _planner.Resolve(null, _world, otherGoals, otherActions);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Same(plan, _planner.Resolve(null, _world, goals, actions));
+    }
+
+    [Fact]
+    public void Changed_Plan_Is_A_New_Plan()
+    {
+        GoapGoal[] goals = [Goal("bed", target: 2)];
+        IGoapAction<object?>[] actions = [Make("bed")];
+
+        var first = _planner.Resolve(null, _world, goals, actions);
+        _world.Set("bed", 1);
+        var second = _planner.Resolve(null, _world, goals, actions);
+
+        Assert.Equal(2, first!.Actions.Count);
+        Assert.Single(second!.Actions);
+    }
+
     // Random problems
 
     private static readonly string[] Names = ["a", "b", "c", "d", "goal"];
 
-    // Six actions that need up to two facts, some of which they use up.
+    // Six actions that need up to two facts and use up some facts, needed or not.
     private static (WorldState World, TestAction[] Actions) RandomProblem(Random random)
     {
         var world = new WorldState();
@@ -266,7 +383,7 @@ public class GoapPlannerTests
         {
             var given = i == 0 ? "goal" : Names[random.Next(Names.Length)];
             var needs = Names[..4].OrderBy(_ => random.Next()).Take(random.Next(3)).Select(name => (name, 1f)).ToArray();
-            var used = needs.Where(need => need.name != given && random.Next(3) == 0).Select(need => (need.name, -1f));
+            var used = Names[..4].Where(name => name != given && random.Next(4) == 0).Select(name => (name, -1f));
             actions[i] = new TestAction($"action{i}", needs, [(given, 1), .. used], random.Next(1, 4));
         }
 
@@ -294,7 +411,7 @@ public class GoapPlannerTests
             }
 
             fewest[key] = state.Count;
-            foreach (var action in actions.Where(action => action.Preconditions.All(need => need.IsMet(current))))
+            foreach (var action in actions.Where(action => CanDo(current, action)))
             {
                 // More of a fact than all actions can use changes nothing.
                 var next = Apply(current, action);
@@ -310,7 +427,7 @@ public class GoapPlannerTests
     {
         foreach (var action in actions)
         {
-            if (!action.Preconditions.All(need => need.IsMet(world)))
+            if (!CanDo(world, action))
             {
                 return false;
             }
@@ -319,6 +436,13 @@ public class GoapPlannerTests
         }
 
         return world.Get("goal") >= 1;
+    }
+
+    // Its needs are met and it takes nothing below zero.
+    private static bool CanDo(WorldState world, IGoapAction<object?> action)
+    {
+        return action.Preconditions.All(need => need.IsMet(world))
+            && action.Effects.All(effect => effect.Amount >= 0 || world.Get(effect.Fact) >= -effect.Amount);
     }
 
     private static WorldState Apply(WorldState world, IGoapAction<object?> action)
