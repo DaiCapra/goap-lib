@@ -26,7 +26,8 @@ public sealed record GoapGoal
 
     public GoapCondition Desired(WorldState world) => new(Fact, TargetFor(world));
 
-    public int Priority(WorldState world) => IsUrgent(world) ? Math.Max(Weight, UrgentWeight) : Weight;
+    // A goal whose urgent weight is no higher has one priority, so its facts aren't read.
+    public int Priority(WorldState world) => UrgentWeight > Weight && IsUrgent(world) ? UrgentWeight : Weight;
 
     private bool IsUrgent(WorldState world)
     {

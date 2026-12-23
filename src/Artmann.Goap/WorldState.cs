@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Artmann.Goap;
 
 // What is known about the world, as whole numbers by name. An unknown fact is 0.
@@ -16,12 +18,12 @@ public sealed class WorldState
     // A fact that was set is in Facts, also at 0.
     public void Set(string fact, int value)
     {
-        if (Get(fact) != value)
+        ref var current = ref CollectionsMarshal.GetValueRefOrAddDefault(_facts, fact, out _);
+        if (current != value)
         {
             Version++;
+            current = value;
         }
-
-        _facts[fact] = value;
     }
 
     internal void CopyFrom(WorldState other)
