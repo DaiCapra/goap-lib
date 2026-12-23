@@ -589,4 +589,140 @@ public class GoapPlannerTests
         Assert.Equal(2, first!.Actions.Count);
         Assert.Single(second!.Actions);
     }
+
+    // The same decision again
+
+    [Fact]
+    public void Same_Facts_Ask_Each_Action_Once_More()
+    {
+        GoapGoal[] goals = [Goal("house")];
+        var actions = HouseActions();
+        var plan = Resolve(goals, actions);
+
+        Assert.Same(plan, Resolve(goals, actions));
+        Assert.All(actions, action => Assert.Equal(2, action.Asked));
+    }
+
+    [Fact]
+    public void Action_No_Longer_Viable_Changes_The_Plan_With_The_Same_Facts()
+    {
+        GoapGoal[] goals = [Goal("ready")];
+        var cheap = new TestAction("cheap", [], [new("ready", 1)]);
+        TestAction[] actions = [cheap, new TestAction("other", [], [new("ready", 1)], cost: 2)];
+
+        Assert.Equal("cheap", Resolve(goals, actions)!.Actions[0].Id);
+
+        cheap.Viable = false;
+
+        Assert.Equal("other", Resolve(goals, actions)!.Actions[0].Id);
+        Assert.Equal("other", Resolve(goals, actions)!.Actions[0].Id);
+
+        cheap.Viable = true;
+
+        Assert.Equal("cheap", Resolve(goals, actions)!.Actions[0].Id);
+    }
+
+    [Fact]
+    public void Turn_No_Longer_Viable_Changes_The_Plan_With_The_Same_Facts()
+    {
+        GoapGoal[] goals = [Goal("ready")];
+        var isOpen = true;
+        TestAction[] actions =
+        [
+            new TestAction("cheap", [], [new("ready", 1)], atTurn: _ => isOpen),
+            new TestAction("other", [], [new("ready", 1)], cost: 2),
+        ];
+
+        Assert.Equal("cheap", Resolve(goals, actions)!.Actions[0].Id);
+
+        isOpen = false;
+
+        Assert.Equal("other", Resolve(goals, actions)!.Actions[0].Id);
+    }
+
+    [Fact]
+    public void No_Plan_Is_Found_Again_Once_An_Action_Is_Viable()
+    {
+        GoapGoal[] goals = [Goal("ready")];
+        TestAction[] actions = [new TestAction("ready", [], [new("ready", 1)]) { Viable = false }];
+
+        Assert.Null(Resolve(goals, actions));
+        Assert.Null(Resolve(goals, actions));
+
+        actions[0].Viable = true;
+
+        Assert.NotNull(Resolve(goals, actions));
+    }
+
+    [Fact]
+    public void Other_Goals_Or_Limit_Search_Again_With_The_Same_Facts()
+    {
+        GoapGoal[] goals = [Goal("house", weight: 5), Goal("food")];
+        TestAction[] actions = [.. HouseActions(), Make("food")];
+
+        Assert.Equal("house", Chosen(goals, actions));
+        Assert.Equal("food", Chosen([goals[1]], actions));
+
+        _planner.MaxSearched = 2;
+
+        Assert.Equal("food", Chosen(goals, actions));
+        Assert.True(_planner.LimitReached);
+        Assert.Equal("food", Chosen(goals, actions));
+        Assert.True(_planner.LimitReached);
+    }
+
+    [Fact]
+    public void Decision_In_Parts_Is_Not_Taken_For_The_Last_One()
+    {
+        GoapGoal[] goals = [Goal("ready")];
+        var cheap = new TestAction("cheap", [], [new("ready", 1)]);
+        TestAction[] actions = [cheap, new TestAction("other", [], [new("ready", 1)], cost: 2)];
+
+        Assert.Equal("cheap", Resolve(goals, actions)!.Actions[0].Id);
+
+        cheap.Viable = false;
+        Begin(goals, actions);
+        Finish(budget: 1);
+        cheap.Viable = true;
+
+        Assert.Equal("cheap", Resolve(goals, actions)!.Actions[0].Id);
+    }
+
+    [Fact]
+    public void Random_Decisions_Match_A_New_Planner()
+    {
+        for (var seed = 0; seed < 300; seed++)
+        {
+            var problem = new RandomProblem(seed);
+            var random = new Random(seed);
+            for (var step = 0; step < 12; step++)
+            {
+                // Most steps leave the facts alone, so that the last decision is asked for again.
+                var change = random.Next(6);
+                if (change == 0)
+                {
+                    problem.World.Set("a", random.Next(-1, 4));
+                }
+                else if (change <= 2)
+                {
+                    var action = problem.Actions[random.Next(problem.Actions.Length)];
+                    action.Viable = !action.Viable;
+                }
+
+                var asked = problem.Actions.Select(action => action.Asked).ToArray();
+                var plan = _planner.Resolve(null, problem.World, problem.Goals, problem.Actions);
+                var kept = problem.Actions.Select((action, i) => action.Asked - asked[i]).ToArray();
+
+                asked = problem.Actions.Select(action => action.Asked).ToArray();
+                var expected = new GoapPlanner<object?>().Resolve(null, problem.World, problem.Goals, problem.Actions);
+                var fresh = problem.Actions.Select((action, i) => action.Asked - asked[i]).ToArray();
+
+                Assert.True(expected?.Cost == plan?.Cost, $"Seed {seed}, step {step}: another cost");
+                Assert.True(
+                    (expected?.Actions ?? []).SequenceEqual(plan?.Actions ?? []),
+                    $"Seed {seed}, step {step}: another plan");
+                Assert.True(kept.SequenceEqual(fresh), $"Seed {seed}, step {step}: the actions were asked differently");
+            }
+        }
+    }
 }

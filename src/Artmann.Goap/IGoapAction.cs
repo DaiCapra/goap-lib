@@ -23,7 +23,7 @@ public interface IGoapAction<in TContext>
     // have run, and is only good during the call. Asked for every action of a plan that is found, which is then
     // passed over for the next best the search still has. That one may cost more than the cheapest that would do,
     // and no action is added to a plan to make this true: say what an action needs in Preconditions where it can
-    // be said.
+    // be said. It may be asked about the same turn more than once in a decision.
     bool IsViableAtTurn(TContext context, WorldState world) => true;
 
     void Execute(TContext context, WorldState world);

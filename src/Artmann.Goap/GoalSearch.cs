@@ -10,6 +10,9 @@ internal sealed class GoalSearch<TContext>
     private WorldState _world = new();
     private ActionIndex<TContext> _index = new();
 
+    // Where every question to an action is written down, in order (LastDecision).
+    private List<Ask<TContext>> _asks = [];
+
     // The goal being searched. Null between searches.
     private GoapGoal? _goal;
     private int _searched;
@@ -48,6 +51,7 @@ internal sealed class GoalSearch<TContext>
         _context = context;
         _world = world;
         _index = index;
+        _asks = index.Last.Asks;
         LimitReached = false;
         FoundCost = int.MaxValue;
     }
@@ -167,7 +171,14 @@ internal sealed class GoalSearch<TContext>
         foreach (var candidate in movers.Candidates)
         {
             choice++;
-            candidate.IsViable ??= candidate.Action.IsViable(_context, _world);
+            if (!candidate.IsMet)
+            {
+                // Already answered when Repeat asked it.
+                candidate.IsMet = true;
+                candidate.IsViable ??= candidate.Action.IsViable(_context, _world);
+                _asks.Add(new Ask<TContext>(candidate, AskKind.Viable, candidate.IsViable.Value));
+            }
+
             if (candidate.IsViable == false || !candidate.Regress(_desired, _before))
             {
                 continue;
@@ -273,19 +284,67 @@ internal sealed class GoalSearch<TContext>
     private bool IsViableAtEveryTurn(Node node)
     {
         _projected.CopyFrom(_world);
+        var kind = AskKind.FirstTurn;
         for (; node.Candidate is not null; node = _nodes[node.Parent])
         {
-            if (!node.Candidate.Action.IsViableAtTurn(_context, _projected))
+            var isViable = AskAtTurn(node.Candidate);
+            _asks.Add(new Ask<TContext>(node.Candidate, kind, isViable));
+            kind = AskKind.Turn;
+            if (!isViable)
             {
                 return false;
             }
+        }
 
-            foreach (var change in node.Candidate.Changes)
+        return true;
+    }
+
+    // Asks the action at its turn in _projected, and runs it there when it is viable.
+    private bool AskAtTurn(Candidate<TContext> candidate)
+    {
+        if (!candidate.Action.IsViableAtTurn(_context, _projected))
+        {
+            return false;
+        }
+
+        foreach (var change in candidate.Changes)
+        {
+            _projected.Set(change.Fact, _projected.Get(change.Fact) + change.Amount);
+        }
+
+        return true;
+    }
+
+    // Asks the actions again what the last decision asked them, in the same order. True when every answer is the
+    // same: a search would go the same way and come to the same plan. False at the first that isn't. The actions
+    // asked so far keep their answers for the search that follows, which asks about their turns again.
+    public bool Repeat(LastDecision<TContext> last)
+    {
+        foreach (var ask in last.Asks)
+        {
+            bool answer;
+            if (ask.Kind == AskKind.Viable)
             {
-                _projected.Set(change.Fact, _projected.Get(change.Fact) + change.Amount);
+                answer = ask.Candidate.Action.IsViable(_context, _world);
+                ask.Candidate.IsViable = answer;
+            }
+            else
+            {
+                if (ask.Kind == AskKind.FirstTurn)
+                {
+                    _projected.CopyFrom(_world);
+                }
+
+                answer = AskAtTurn(ask.Candidate);
+            }
+
+            if (answer != ask.Answer)
+            {
+                return false;
             }
         }
 
+        LimitReached = last.LimitReached;
         return true;
     }
 

@@ -16,6 +16,9 @@ internal sealed class ActionIndex<TContext>
     // The plan last made for the list, returned again for as long as a decision comes to the same one.
     public GoapPlan<TContext>? LastPlan { get; set; }
 
+    // The last decision Resolve made for the list.
+    public LastDecision<TContext> Last { get; } = new();
+
     // Gets ready for a new decision. Indexes the list again only when it holds other actions than last time.
     public void Update(IReadOnlyList<IGoapAction<TContext>> actions)
     {
@@ -27,6 +30,7 @@ internal sealed class ActionIndex<TContext>
         foreach (var candidate in _candidates)
         {
             candidate.IsViable = null;
+            candidate.IsMet = false;
         }
     }
 
@@ -52,6 +56,7 @@ internal sealed class ActionIndex<TContext>
     private void Fill(IReadOnlyList<IGoapAction<TContext>> actions)
     {
         _candidates.Clear();
+        Last.Forget();
         Raising.Clear();
         Lowering.Clear();
         MostChanged = 1;

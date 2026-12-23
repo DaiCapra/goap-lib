@@ -19,6 +19,7 @@ public sealed class GoapPlanner<TContext>
     // The decision being made. It is done when there are no goals.
     private IReadOnlyList<GoapGoal>? _goals;
     private WorldState _world = new();
+    private int _worldVersion;
     private readonly WorldState _snapshot = new();
 
     // The goal searched last. Goals are searched from the most important, and from the first among equals.
@@ -46,11 +47,24 @@ public sealed class GoapPlanner<TContext>
     // A list of actions is indexed when it is first seen and again when it holds other actions, so keep the list
     // between calls. An action's preconditions, effects and cost must stay the same while it is in a list, or
     // Invalidate must be told. The same plan object is returned for as long as a list's plan stays the same.
+    //
+    // Asked again with the same world, unchanged since, and the same goals, it only asks the actions what the
+    // search asked them the last time, and searches again when one answers differently.
     public GoapPlan<TContext>? Resolve(TContext context, WorldState world, IReadOnlyList<GoapGoal> goals,
         IReadOnlyList<IGoapAction<TContext>> actions)
     {
         Start(context, world, goals, actions);
+        var last = _index.Last;
+        if (last.IsFor(world, goals, MaxSearched) && _search.Repeat(last))
+        {
+            Plan = last.HasPlan ? _index.LastPlan : null;
+            Cancel();
+            return Plan;
+        }
+
+        last.Forget();
         Continue(int.MaxValue);
+        last.Remember(world, _worldVersion, goals, MaxSearched, Plan is not null, LimitReached);
         return Plan;
     }
 
@@ -62,6 +76,7 @@ public sealed class GoapPlanner<TContext>
     {
         _snapshot.CopyFrom(world);
         Start(context, _snapshot, goals, actions);
+        _index.Last.Forget();
     }
 
     // Looks into at most this many sets of conditions. True when the decision is made and Plan holds it.
@@ -106,6 +121,7 @@ public sealed class GoapPlanner<TContext>
 
         _goals = goals;
         _world = world;
+        _worldVersion = world.Version;
         _lastGoal = -1;
         _lastPriority = int.MaxValue;
         Plan = null;

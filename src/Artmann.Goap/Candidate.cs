@@ -59,6 +59,9 @@ internal sealed class Candidate<TContext>
     // Asked at most once per decision. Null until then.
     public bool? IsViable { get; set; }
 
+    // True once the search of this decision has come to it.
+    public bool IsMet { get; set; }
+
     // Fills before with what must be true before the action: its changes move what is desired the other way, then
     // its needs narrow it. False when nothing can be both. Desired facts stay ahead of new needs, which decides
     // what the plan does first.
